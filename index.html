@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Handwritten Character Recognition</title>
+  <style>
+    :root {
+      --bg: #0f1117; --surface: #1c1e26; --border: #2e3040;
+      --accent: #6c63ff; --accent2: #00c9a7; --text: #e2e4f0;
+      --muted: #6b7280; --success: #10b981; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 2rem 1rem; }
+    h1 { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 0.25rem; }
+    h1 span { color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 2rem; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+
+    .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; max-width: 860px; width: 100%; }
+    @media (max-width: 640px) { .layout { grid-template-columns: 1fr; } }
+
+    /* ── Canvas panel ── */
+    .canvas-panel { display: flex; flex-direction: column; gap: 1rem; }
+    #drawCanvas {
+      background: #fff; border-radius: 8px; cursor: crosshair;
+      touch-action: none; display: block; width: 100%; max-width: 360px;
+      border: 2px solid var(--border);
+    }
+    .btn-row { display: flex; gap: 0.5rem; }
+    button {
+      flex: 1; padding: 0.55rem 1rem; border: none; border-radius: 8px;
+      font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: opacity .15s;
+    }
+    button:hover { opacity: 0.85; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-clear   { background: var(--border); color: var(--text); }
+
+    .model-switch { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .model-switch button { padding: 0.4rem 0.8rem; font-size: 0.8rem; flex: none; }
+    .model-switch button.active { background: var(--accent2); color: #000; }
+    .model-switch button:not(.active) { background: var(--border); color: var(--muted); }
+
+    /* ── Result panel ── */
+    .result-panel { display: flex; flex-direction: column; gap: 1.25rem; }
+    .big-pred {
+      text-align: center; padding: 1.5rem;
+      background: linear-gradient(135deg, #1a1b2e, #1c1e26);
+      border-radius: 10px; border: 1px solid var(--border);
+    }
+    .big-char { font-size: 5rem; font-weight: 800; line-height: 1; color: var(--accent); }
+    .big-conf { color: var(--muted); font-size: 0.85rem; margin-top: 0.25rem; }
+
+    .bar-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .bar-item { display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; }
+    .bar-label { width: 1.8rem; text-align: center; font-weight: 700; color: var(--text); }
+    .bar-track { flex: 1; background: var(--border); border-radius: 4px; height: 10px; overflow: hidden; }
+    .bar-fill  { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s ease; }
+    .bar-fill.top { background: var(--accent2); }
+    .bar-pct   { width: 3.2rem; text-align: right; color: var(--muted); }
+
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 0.4rem;
+      background: var(--border); border-radius: 20px; padding: 0.3rem 0.75rem; font-size: 0.78rem;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+    .dot.off { background: var(--warn); }
+
+    .hint { color: var(--muted); font-size: 0.8rem; text-align: center; line-height: 1.6; }
+  </style>
+</head>
+<body>
+
+<h1>Handwritten <span>Character</span> Recognition</h1>
+<p class="subtitle">CNN-powered · MNIST &amp; EMNIST · Draw anything below</p>
+
+<div class="layout">
+
+  <!-- ── Left: Canvas ── -->
+  <div class="card canvas-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <span style="font-weight:600; font-size:0.95rem;">Drawing Canvas</span>
+      <span class="status-pill">
+        <span class="dot" id="modelDot"></span>
+        <span id="modelStatus">Loading…</span>
+      </span>
+    </div>
+
+    <canvas id="drawCanvas" width="280" height="280"></canvas>
+
+    <div class="btn-row">
+      <button class="btn-primary" onclick="recognise()">Recognise</button>
+      <button class="btn-clear"   onclick="clearCanvas()">Clear</button>
+    </div>
+
+    <div>
+      <p style="font-size:0.8rem; color:var(--muted); margin-bottom:0.4rem;">Switch model:</p>
+      <div class="model-switch" id="modelSwitcher">
+        {% for ds, avail in available.items() %}
+        <button onclick="switchModel('{{ ds }}')"
+                class="{{ 'active' if ds == active else '' }}"
+                {% if not avail %}title="Train this model first" style="opacity:.45; cursor:not-allowed"{% endif %}
+                id="btn-{{ ds }}">{{ ds.upper() }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <p class="hint">Draw inside the white box, then click <strong>Recognise</strong>.<br>
+    Use a thick stroke for best results.</p>
+  </div>
+
+  <!-- ── Right: Results ── -->
+  <div class="card result-panel">
+    <div class="big-pred">
+      <div class="big-char" id="bigChar">?</div>
+      <div class="big-conf" id="bigConf">Draw something to start</div>
+    </div>
+
+    <div>
+      <p style="font-size:0.8rem; color:var(--muted); margin-bottom:0.6rem;">Top-5 predictions</p>
+      <div class="bar-list" id="barList">
+        <!-- filled by JS -->
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const canvas  = document.getElementById("drawCanvas");
+  const ctx     = canvas.getContext("2d");
+  let drawing   = false;
+  let lastX = 0, lastY = 0;
+
+  // ── Canvas drawing ──────────────────────────────────────────────────────────
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth   = 18;
+  ctx.lineCap     = "round";
+  ctx.lineJoin    = "round";
+
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    const scaleX = canvas.width  / r.width;
+    const scaleY = canvas.height / r.height;
+    if (e.touches) {
+      return [(e.touches[0].clientX - r.left) * scaleX,
+              (e.touches[0].clientY - r.top)  * scaleY];
+    }
+    return [(e.clientX - r.left) * scaleX, (e.clientY - r.top) * scaleY];
+  }
+
+  function startDraw(e) { e.preventDefault(); drawing = true; [lastX, lastY] = pos(e); }
+  function stopDraw()   { drawing = false; ctx.beginPath(); }
+  function draw(e) {
+    if (!drawing) return;
+    e.preventDefault();
+    const [x, y] = pos(e);
+    ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(x, y); ctx.stroke();
+    [lastX, lastY] = [x, y];
+  }
+
+  canvas.addEventListener("mousedown",  startDraw);
+  canvas.addEventListener("mouseup",    stopDraw);
+  canvas.addEventListener("mousemove",  draw);
+  canvas.addEventListener("touchstart", startDraw, { passive: false });
+  canvas.addEventListener("touchend",   stopDraw);
+  canvas.addEventListener("touchmove",  draw,      { passive: false });
+
+  function clearCanvas() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    document.getElementById("bigChar").textContent = "?";
+    document.getElementById("bigConf").textContent = "Draw something to start";
+    document.getElementById("barList").innerHTML = "";
+  }
+
+  // ── Recognise ───────────────────────────────────────────────────────────────
+  async function recognise() {
+    const dataURL = canvas.toDataURL("image/png");
+    const res     = await fetch("/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: dataURL }),
+    });
+    if (!res.ok) { alert("Prediction failed – is a model loaded?"); return; }
+    const data = await res.json();
+
+    document.getElementById("bigChar").textContent = data.predicted;
+    document.getElementById("bigConf").textContent =
+      `${data.confidence.toFixed(1)}% confidence · ${(data.dataset || "").toUpperCase()}`;
+
+    const list = document.getElementById("barList");
+    list.innerHTML = data.top_k.map((item, i) => `
+      <div class="bar-item">
+        <span class="bar-label">${item.label}</span>
+        <div class="bar-track">
+          <div class="bar-fill ${i === 0 ? "top" : ""}" style="width:${item.confidence}%"></div>
+        </div>
+        <span class="bar-pct">${item.confidence.toFixed(1)}%</span>
+      </div>`).join("");
+  }
+
+  // ── Model switch ─────────────────────────────────────────────────────────────
+  async function switchModel(ds) {
+    const res  = await fetch("/load_model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset: ds }),
+    });
+    const data = await res.json();
+    if (data.success) {
+      document.querySelectorAll(".model-switch button").forEach(b => b.classList.remove("active"));
+      document.getElementById(`btn-${ds}`)?.classList.add("active");
+      setStatus(true, `${ds.toUpperCase()} · ${data.classes} classes`);
+    } else {
+      alert(`Could not load ${ds} – train the model first.`);
+    }
+  }
+
+  function setStatus(ok, text) {
+    document.getElementById("modelDot").className    = "dot" + (ok ? "" : " off");
+    document.getElementById("modelStatus").textContent = text;
+  }
+
+  // ── Health check on load ──────────────────────────────────────────────────
+  fetch("/health").then(r => r.json()).then(d => {
+    if (d.model_loaded) setStatus(true, `${d.dataset.toUpperCase()} · ${d.classes} classes`);
+    else setStatus(false, "No model loaded");
+  });
+</script>
+</body>
+</html>
